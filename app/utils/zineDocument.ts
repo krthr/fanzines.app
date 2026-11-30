@@ -124,16 +124,27 @@ function clampOpacity(value: number): number {
   return Math.min(Math.max(value, 0), 1)
 }
 
-function resolveIsoTimestamp(value?: string | Date): string {
+function parseTimestampToIso(value: unknown): string | null {
   if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? new Date().toISOString() : value.toISOString()
+    return Number.isNaN(value.getTime()) ? null : value.toISOString()
   }
 
-  if (typeof value === 'string' && value.trim().length > 0 && !Number.isNaN(Date.parse(value))) {
-    return new Date(value).toISOString()
+  if (typeof value === 'string') {
+    if (value.trim().length === 0) return null
+    const parsed = new Date(value)
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
   }
 
-  return new Date().toISOString()
+  if (isFiniteNumber(value)) {
+    const parsed = new Date(value)
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
+  }
+
+  return null
+}
+
+function resolveIsoTimestamp(value?: string | Date): string {
+  return parseTimestampToIso(value) ?? new Date().toISOString()
 }
 
 export function createEmptyPageElementIds(): Record<PageId, string[]> {
@@ -583,11 +594,10 @@ export function parseZineDocument(raw: unknown): ParseZineDocumentResult {
     warnings.push('Invalid selectedPageId; defaulted to "front-cover".')
   }
 
+  const parsedUpdatedAt = parseTimestampToIso(migrated.updatedAt)
   let updatedAt: string
-  if (typeof migrated.updatedAt === 'string' && migrated.updatedAt.trim().length > 0 && !Number.isNaN(Date.parse(migrated.updatedAt))) {
-    updatedAt = new Date(migrated.updatedAt).toISOString()
-  } else if (isFiniteNumber(migrated.updatedAt)) {
-    updatedAt = new Date(migrated.updatedAt).toISOString()
+  if (parsedUpdatedAt) {
+    updatedAt = parsedUpdatedAt
   } else {
     updatedAt = new Date(0).toISOString()
     warnings.push('Missing or invalid updatedAt timestamp.')

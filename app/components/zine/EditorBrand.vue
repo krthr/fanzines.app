@@ -17,6 +17,8 @@ const statusKey = computed(() => {
       return 'editor.brand.statusSaving'
     case 'saved':
       return 'editor.brand.statusSaved'
+    case 'conflict':
+      return 'editor.brand.statusConflict'
     case 'error':
       return 'editor.brand.statusError'
     case 'unavailable':
@@ -38,7 +40,11 @@ const statusKey = computed(() => {
       </h1>
       <p
         class="ed-brand-status"
-        :class="{ 'is-error': persistenceStatus === 'error' || persistenceStatus === 'unavailable' }"
+        :class="{
+          'is-error': persistenceStatus === 'error'
+            || persistenceStatus === 'unavailable'
+            || persistenceStatus === 'conflict'
+        }"
         :aria-live="persistenceStatus !== undefined ? 'polite' : undefined"
       >
         {{ t(statusKey) }}

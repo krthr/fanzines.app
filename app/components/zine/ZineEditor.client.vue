@@ -50,7 +50,7 @@ const { removeSelected } = useZineElementActions()
 const { isExporting, exportError, exportPdf } = useZineExport()
 const { selectTrackedPage } = useTrackedZinePageSelection()
 const { forgetLayouts } = usePageLayouts()
-const { persistenceStatus, startPersistence, stopPersistence } = useZinePersistence()
+const { persistenceStatus, isHydratingInitial, startPersistence, stopPersistence } = useZinePersistence()
 const {
   mode,
   prefersSpread,
@@ -184,22 +184,22 @@ async function downloadPdf(inputMethod: ExportInputMethod) {
 }
 
 function handleShellDragEnter(event: DragEvent) {
-  if (!isFileDrag(event)) return
+  if (isHydratingInitial.value || !isFileDrag(event)) return
   markDragEnter(event)
 }
 
 function handleShellDragOver(event: DragEvent) {
-  if (!isFileDrag(event)) return
+  if (isHydratingInitial.value || !isFileDrag(event)) return
   event.preventDefault()
 }
 
 function handleShellDragLeave(event: DragEvent) {
-  if (!isFileDrag(event)) return
+  if (isHydratingInitial.value || !isFileDrag(event)) return
   markDragLeave()
 }
 
 function handleShellDrop(event: DragEvent) {
-  if (!isFileDrag(event)) return
+  if (isHydratingInitial.value || !isFileDrag(event)) return
   event.preventDefault()
   resetDrag()
   const files = Array.from(event.dataTransfer?.files ?? [])
@@ -237,7 +237,7 @@ function handleKeydown(event: KeyboardEvent) {
   // An open menu ("+ Shape") has the keyboard: Esc closes it and Delete does nothing.
   const inMenu = Boolean(target?.closest('[role="menu"]'))
 
-  if (isTyping || inMenu || mode.value !== 'design' || mobileToolsOpen.value) return
+  if (isHydratingInitial.value || isTyping || inMenu || mode.value !== 'design' || mobileToolsOpen.value) return
 
   if (event.key === 'Escape') {
     selectElement(null)
@@ -249,9 +249,12 @@ function handleKeydown(event: KeyboardEvent) {
   }
 }
 
+let isEditorMounted = false
+
 onMounted(() => {
+  isEditorMounted = true
   resetView()
-  startPersistence()
+  const persistenceReady = startPersistence()
   desktopMediaQuery = window.matchMedia('(min-width: 1024px)')
   const syncDesktopLayout = () => {
     isDesktopLayout.value = Boolean(desktopMediaQuery?.matches)
@@ -264,15 +267,19 @@ onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('dragover', preventDefaultFileDragOver)
   window.addEventListener('drop', preventDefaultFileDrop)
-  trackZineEvent('zine_editor_opened', {
-    layout: isDesktopLayout.value ? 'desktop' : 'mobile',
-    initial_page_id: state.value.selectedPageId,
-    page_count: Object.keys(state.value.pageElementIds).length,
-    element_count: elementCount.value
+  void persistenceReady.finally(() => {
+    if (!isEditorMounted) return
+    trackZineEvent('zine_editor_opened', {
+      layout: isDesktopLayout.value ? 'desktop' : 'mobile',
+      initial_page_id: state.value.selectedPageId,
+      page_count: Object.keys(state.value.pageElementIds).length,
+      element_count: elementCount.value
+    })
   })
 })
 
 onBeforeUnmount(() => {
+  isEditorMounted = false
   stopPersistence()
   removeDesktopMediaQueryListener?.()
   window.removeEventListener('keydown', handleKeydown)
@@ -303,7 +310,7 @@ onBeforeUnmount(() => {
     <header class="ed-topbar">
       <EditorBrand :persistence-status="persistenceStatus" />
 
-      <template v-if="mode === 'design'">
+      <template v-if="!isHydratingInitial && mode === 'design'">
         <div v-if="isDesktopLayout" class="add">
           <button type="button" class="ed-btn-outline" @click="handleAddTextElement('top_bar')">
             <UIcon name="i-lucide-plus" aria-hidden="true" />
@@ -351,7 +358,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
 
-      <template v-else>
+      <template v-else-if="!isHydratingInitial">
         <FlowSteps v-if="isDesktopLayout" :current="isPdfReadyOpen ? 3 : 2" />
 
         <div class="topbar-right">
@@ -377,7 +384,7 @@ onBeforeUnmount(() => {
       </template>
     </header>
 
-    <div class="body">
+    <div v-if="!isHydratingInitial" class="body">
       <PagesSidebar v-if="isDesktopLayout" class="pages-col" @reset="confirmReset" />
 
       <!-- Design -->

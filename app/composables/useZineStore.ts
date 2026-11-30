@@ -16,11 +16,11 @@ import {
 import { clearCachedHtmlImages, forgetCachedHtmlImage } from '~/utils/zineImageCache'
 import { PAGE_H, PAGE_W } from '~/utils/zineLayout'
 import { createShapeDraft } from '~/utils/zineShapes'
-import { clearAllDraftData, deleteAsset, saveAsset } from '~/utils/zineStorage.client'
+import { clearAllDraftData, saveAsset, type StoredAssetRecord } from '~/utils/zineStorage.client'
 
 export type ZineStorePersistenceHooks = {
-  onAssetAdded?: (assetId: string, blob: Blob) => Promise<void> | void
-  onAssetRemoved?: (assetId: string) => Promise<void> | void
+  onAssetStaged?: (assetId: string, record: StoredAssetRecord) => void
+  onAssetUnreferenced?: (assetId: string) => void
   onReset?: () => Promise<void> | void
 }
 
@@ -208,31 +208,19 @@ export function useZineStore() {
     )
   }
 
-  async function persistImageAssetBlob(assetId: string, blob: Blob) {
-    if (!import.meta.client) return
-
-    try {
-      if (persistenceHooks?.onAssetAdded) {
-        await persistenceHooks.onAssetAdded(assetId, blob)
-      } else {
-        await saveAsset(assetId, blob)
-      }
-    } catch {
-      // Storage errors must never interrupt in-memory editing.
-    }
+  function isImageSrcReferenced(src: string): boolean {
+    return Object.values(state.value.elements).some(
+      (element) => element.type === 'image' && element.src === src
+    )
   }
 
-  function removeImageAssetBlob(assetId: string) {
-    if (!import.meta.client) return
-
-    try {
-      if (persistenceHooks?.onAssetRemoved) {
-        void Promise.resolve(persistenceHooks.onAssetRemoved(assetId)).catch(() => {})
-      } else {
-        void deleteAsset(assetId)
+  function revokeAllObjectUrls() {
+    const revoked = new Set<string>()
+    for (const element of Object.values(state.value.elements)) {
+      if (element.type === 'image' && !revoked.has(element.src)) {
+        revoked.add(element.src)
+        revokeIfObjectUrl(element)
       }
-    } catch {
-      // Ignore storage cleanup failures.
     }
   }
 
@@ -247,6 +235,13 @@ export function useZineStore() {
 
     try {
       const { blob, src, image } = await prepareImageFile(file)
+      let assetRecord: StoredAssetRecord | null = null
+      try {
+        assetRecord = { bytes: await blob.arrayBuffer(), type: blob.type }
+      } catch {
+        // Keep in-memory editing functional even if raw bytes cannot be read for storage.
+      }
+
       const margin = PAGE_W * 0.1
       const maxW = PAGE_W - margin * 2
       const maxH = PAGE_H - margin * 2
@@ -272,13 +267,15 @@ export function useZineStore() {
         opacity: 1
       }
 
-      insertElement(element)
-      await persistImageAssetBlob(element.assetId, blob)
-
-      // If the element was deleted or the zine reset while the blob was being written, clean up the orphan.
-      if (!isAssetReferenced(element.assetId)) {
-        removeImageAssetBlob(element.assetId)
+      if (assetRecord) {
+        if (persistenceHooks?.onAssetStaged) {
+          persistenceHooks.onAssetStaged(element.assetId, assetRecord)
+        } else {
+          void saveAsset(element.assetId, blob)
+        }
       }
+
+      insertElement(element)
 
       return true
     } catch {
@@ -406,10 +403,6 @@ export function useZineStore() {
     const current = state.value.elements[id]
     if (!current) return
 
-    if (current.type === 'image') {
-      forgetCachedHtmlImage(current.src)
-    }
-    revokeIfObjectUrl(current)
     delete state.value.elements[id]
     state.value.pageElementIds[current.pageId] = state.value.pageElementIds[current.pageId].filter((item) => item !== id)
 
@@ -417,8 +410,16 @@ export function useZineStore() {
       state.value.selectedElementId = null
     }
 
-    if (current.type === 'image' && !isAssetReferenced(current.assetId)) {
-      removeImageAssetBlob(current.assetId)
+    if (current.type === 'image') {
+      // Only evict and revoke once the last element referencing this URL is gone.
+      if (!isImageSrcReferenced(current.src)) {
+        forgetCachedHtmlImage(current.src)
+        revokeIfObjectUrl(current)
+      }
+
+      if (!isAssetReferenced(current.assetId)) {
+        persistenceHooks?.onAssetUnreferenced?.(current.assetId)
+      }
     }
   }
 
@@ -451,13 +452,13 @@ export function useZineStore() {
   }
 
   function hydrateZineState(nextState: ZineState) {
-    Object.values(state.value.elements).forEach(revokeIfObjectUrl)
+    revokeAllObjectUrls()
     clearCachedHtmlImages()
     state.value = nextState
   }
 
   function resetZine() {
-    Object.values(state.value.elements).forEach(revokeIfObjectUrl)
+    revokeAllObjectUrls()
     clearCachedHtmlImages()
     state.value = createInitialZineState()
 

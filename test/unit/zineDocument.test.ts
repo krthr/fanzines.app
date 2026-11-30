@@ -298,6 +298,20 @@ describe('zineDocument', () => {
       expect(parseZineDocument({ version: 1, elements: [] })).toEqual({ ok: false, reason: 'invalid-elements' })
     })
 
+    it('falls back safely when numeric updatedAt is outside the JavaScript Date range', () => {
+      const parsed = parseZineDocument({
+        version: 1,
+        updatedAt: 1e20,
+        elements: {}
+      })
+
+      expect(parsed.ok).toBe(true)
+      if (!parsed.ok) return
+
+      expect(parsed.document.updatedAt).toBe(new Date(0).toISOString())
+      expect(parsed.warnings.length).toBeGreaterThan(0)
+    })
+
     it('clamps invalid selectedPageId, falls back invalid booleans/timestamps, and sanitizes salvageable fields', () => {
       const raw = {
         version: 1,

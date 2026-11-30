@@ -102,6 +102,78 @@ test.describe('Local draft persistence', () => {
       await expect(screen.getByText(/Drop your photos/i)).toBeVisible()
       await expect(screen.getByText('Draft restored')).toBeHidden()
     })
+
+    test('flushes a pending edit on immediate reload before the debounce timer fires', async ({ openEditor, screen, browser }) => {
+      const editor = await openEditor()
+      const guidesSwitch = screen.getByRole('switch', 'Guides')
+
+      // Make an edit and immediately reload without waiting for "Saved locally".
+      await addShape(editor, 'Rectangle')
+      await guidesSwitch.tap()
+      await expect(guidesSwitch).toHaveAttribute('aria-checked', 'false')
+      await browser.reload()
+
+      await screen.getByTestId('active-page').waitFor()
+      await waitForKonvaFrame(browser)
+
+      await expect(screen.getByText('Draft restored')).toBeVisible()
+      await expect(screen.getByRole('image', '1 of 8 pages have content')).toBeVisible()
+      await expect(guidesSwitch).toHaveAttribute('aria-checked', 'false')
+    })
+
+    test('preserves a newer unsupported draft version without overwriting it on navigation', async ({ openEditor, screen, browser }) => {
+      await openEditor()
+
+      // Seed a future-version document directly into IndexedDB.
+      await browser.evaluate(async () => {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const req = indexedDB.open('fanzines-drafts', 1)
+          req.onsuccess = () => resolve(req.result)
+          req.onerror = () => reject(req.error)
+        })
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction('drafts', 'readwrite')
+            tx.objectStore('drafts').put({ version: 99, elements: {} }, 'draft:current')
+            tx.objectStore('drafts').put(5, 'draft:revision')
+            tx.oncomplete = () => resolve()
+            tx.onerror = () => reject(tx.error)
+          })
+          return true
+        } finally {
+          db.close()
+        }
+      })
+
+      await browser.reload()
+      await screen.getByTestId('active-page').waitFor()
+
+      await expect(screen.getByText('Newer draft format found')).toBeVisible()
+      await expect(browser.locator('.ed-brand-status')).toHaveText('A4 sheet · Could not save locally')
+
+      // Navigating pages must not overwrite the newer-version record.
+      await screen.getByTestId('page-tile-p1').tap()
+      await expect(screen.getByTestId('page-tile-p1')).toHaveAttribute('aria-current', 'page')
+
+      const storedVersion = await browser.evaluate(async () => {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const req = indexedDB.open('fanzines-drafts', 1)
+          req.onsuccess = () => resolve(req.result)
+          req.onerror = () => reject(req.error)
+        })
+        try {
+          return await new Promise<number | null>((resolve, reject) => {
+            const tx = db.transaction('drafts', 'readonly')
+            const req = tx.objectStore('drafts').get('draft:current')
+            req.onsuccess = () => resolve((req.result as { version?: number } | undefined)?.version ?? null)
+            req.onerror = () => reject(req.error)
+          })
+        } finally {
+          db.close()
+        }
+      })
+      expect(storedVersion).toBe(99)
+    })
   })
 
   test.describe('mobile reload persistence', () => {

@@ -144,6 +144,7 @@
       "status": "Pliego A4 · 8 páginas",
       "statusSaving": "Pliego A4 · Guardando…",
       "statusSaved": "Pliego A4 · Guardado localmente",
+      "statusConflict": "Pliego A4 · Actualizado en otra pestaña",
       "statusError": "Pliego A4 · No se pudo guardar",
       "statusUnavailable": "Pliego A4 · Sin guardado local"
     },
@@ -471,17 +472,21 @@
       "restoredTitle": "Borrador restaurado",
       "restoredDescription": "Se cargó tu fanzine anterior desde este navegador.",
       "restoredMissingImagesDescription": "Se cargó tu fanzine anterior, aunque algunas imágenes no se pudieron recuperar.",
+      "restoredOnlyMissingImagesDescription": "El borrador guardado solo tenía imágenes que no se pudieron recuperar de este navegador.",
       "quotaTitle": "Almacenamiento lleno",
       "quotaDescription": "No se pudo guardar el borrador en este navegador. Prueba quitando imágenes grandes o exporta tu PDF.",
       "saveFailedTitle": "No se pudo guardar",
       "saveFailedDescription": "Tus últimos cambios no se pudieron guardar en este navegador. Exporta tu PDF antes de cerrar.",
       "unavailableTitle": "Guardado local no disponible",
       "unavailableDescription": "Este navegador no permite guardar borradores aquí. Puedes seguir editando y exportar tu PDF.",
+      "incompatibleTitle": "Borrador de una versión más nueva",
+      "incompatibleDescription": "Este navegador tiene un borrador creado con una versión más nueva de Fanzines. El guardado automático está en pausa para no sobrescribirlo. Recarga la app o reinicia el fanzine para empezar de cero.",
       "otherTabUpdatedTitle": "Borrador actualizado en otra pestaña",
-      "otherTabUpdatedDescription": "Recarga para ver los últimos cambios, o sigue editando aquí para reemplazarlos.",
+      "otherTabUpdatedDescription": "El guardado automático está en pausa aquí para no sobrescribir nada. Recarga el borrador más reciente o conserva esta versión.",
       "otherTabResetTitle": "Borrador reiniciado en otra pestaña",
-      "otherTabResetDescription": "El fanzine se borró en otra pestaña. Recarga para empezar de cero, o sigue editando aquí.",
-      "reloadDraft": "Recargar borrador"
+      "otherTabResetDescription": "El fanzine se borró en otra pestaña. El guardado automático está en pausa aquí. Recarga para empezar de cero o conserva esta versión.",
+      "reloadDraft": "Recargar borrador",
+      "keepLocalDraft": "Conservar esta versión"
     }
   },
   "error": {
