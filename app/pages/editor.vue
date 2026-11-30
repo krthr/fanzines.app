@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '~/assets/css/editor.css'
 import EditorBrand from '~/components/zine/EditorBrand.vue'
 import ZineEditor from '~/components/zine/ZineEditor.client.vue'
 
