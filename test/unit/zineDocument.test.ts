@@ -312,6 +312,25 @@ describe('zineDocument', () => {
       expect(parsed.warnings.length).toBeGreaterThan(0)
     })
 
+    it('drops forbidden prototype keys in elements and pageElementIds', () => {
+      const elements = JSON.parse(
+        '{"__proto__":{"id":"__proto__","type":"rect","pageId":"front-cover","x":0,"y":0,"width":10,"height":10,"rotation":0,"opacity":1,"fill":"#0b0a09","stroke":"#0b0a09","strokeWidth":2},"constructor":{"id":"constructor","type":"rect","pageId":"front-cover","x":0,"y":0,"width":10,"height":10,"rotation":0,"opacity":1,"fill":"#0b0a09","stroke":"#0b0a09","strokeWidth":2}}'
+      )
+      const parsed = parseZineDocument({
+        version: 1,
+        updatedAt: '2026-11-30T19:00:00.000Z',
+        pageElementIds: { 'front-cover': ['__proto__', 'constructor', 'toString'] },
+        elements
+      })
+
+      expect(parsed.ok).toBe(true)
+      if (!parsed.ok) return
+
+      expect(Object.keys(parsed.document.elements)).toEqual([])
+      expect(parsed.document.pageElementIds['front-cover']).toEqual([])
+      expect(parsed.droppedDanglingIdCount).toBe(3)
+    })
+
     it('clamps invalid selectedPageId, falls back invalid booleans/timestamps, and sanitizes salvageable fields', () => {
       const raw = {
         version: 1,

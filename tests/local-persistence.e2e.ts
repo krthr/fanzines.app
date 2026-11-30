@@ -174,6 +174,56 @@ test.describe('Local draft persistence', () => {
       })
       expect(storedVersion).toBe(99)
     })
+
+    test('detects multi-tab conflicts, keeps the toast open, and resolves via Reload draft or Keep this version', async ({ openEditor, app, screen, browser }) => {
+      const editorA = await openEditor()
+      const [tabA] = browser.tabs()
+      const brandStatus = browser.locator('.ed-brand-status')
+
+      await addShape(editorA, 'Rectangle')
+      await expect(brandStatus).toHaveText('A4 sheet · Saved locally')
+
+      // Open Tab B on the same origin and make a new edit there.
+      const tabB = await browser.newTab()
+      await app.open('/en/editor')
+      await screen.getByTestId('active-page').waitFor()
+      await expect(screen.getByText('Draft restored')).toBeVisible()
+
+      await screen.getByTestId('page-tile-p1').tap()
+      await screen.getByRole('button', 'Shape').tap()
+      await screen.getByRole('menuitem', 'Circle').tap()
+      await expect(brandStatus).toHaveText('A4 sheet · Saved locally')
+      await expect(screen.getByRole('image', '2 of 8 pages have content')).toBeVisible()
+
+      // Switch back to Tab A: conflict status and persistent toast with both actions must be visible.
+      await tabA!.activate()
+      await expect(brandStatus).toHaveText('A4 sheet · Updated in another tab')
+      await expect(screen.getByText('Draft updated in another tab')).toBeVisible()
+      await expect(screen.getByRole('button', 'Reload draft')).toBeVisible()
+      await expect(screen.getByRole('button', 'Keep this version')).toBeVisible()
+
+      // Resolve by reloading Tab B's newer draft into Tab A.
+      await screen.getByRole('button', 'Reload draft').tap()
+      await expect(brandStatus).toHaveText('A4 sheet · Saved locally')
+      await expect(screen.getByRole('image', '2 of 8 pages have content')).toBeVisible()
+      await expect(screen.getByTestId('page-tile-p1')).toHaveAttribute('aria-current', 'page')
+
+      await tabB.close()
+    })
+
+    test('preserves edits across locale switch without triggering a self-conflict', async ({ openEditor, screen, browser }) => {
+      const editor = await openEditor()
+      const topbar = browser.locator('header.ed-topbar')
+
+      // Add a shape and immediately switch locale while the save is still pending/flushing.
+      await addShape(editor, 'Rectangle')
+      await topbar.getByRole('link', 'Español').tap()
+
+      await expect(browser).toHaveURL('/editor')
+      await expect(screen.getByTestId('active-page')).toBeVisible()
+      await expect(browser.locator('.ed-brand-status')).toHaveText('Pliego A4 · Guardado localmente')
+      await expect(screen.getByText('Borrador actualizado en otra pestaña')).toBeHidden()
+    })
   })
 
   test.describe('mobile reload persistence', () => {

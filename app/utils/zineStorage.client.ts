@@ -28,7 +28,6 @@ export type CommitDraftOptions = {
   // Pass `null` to force overwrite after an explicit user decision on conflict.
   expectedRevision: number | null
   pendingAssets?: ReadonlyMap<string, StoredAssetRecord>
-  gcUnreferenced?: boolean
 }
 
 export type CommitDraftResult =
@@ -77,6 +76,16 @@ export function classifyStorageError(error: unknown, phase: 'open' | 'transactio
   }
 
   return 'error'
+}
+
+function isClosedConnectionError(error: unknown): boolean {
+  const name = error instanceof Error || (typeof DOMException !== 'undefined' && error instanceof DOMException)
+    ? error.name
+    : typeof error === 'object' && error !== null && 'name' in error && typeof error.name === 'string'
+      ? error.name
+      : ''
+
+  return name === 'InvalidStateError'
 }
 
 function resolveStoredRevision(rawRevision: unknown, hasDocument: boolean): number {
@@ -176,8 +185,27 @@ function executeOnDb<T>(
   db: IDBDatabase,
   stores: string | string[],
   mode: IDBTransactionMode,
-  run: (transaction: IDBTransaction) => Promise<T> | T
+  run: (transaction: IDBTransaction) => Promise<T> | T,
+  retryOnClosed: boolean
 ): Promise<StorageResult<T>> {
+  let transaction: IDBTransaction
+
+  try {
+    transaction = db.transaction(stores, mode)
+  } catch (error) {
+    resetDbReference(db)
+
+    // WebKit/iOS Safari can silently close idle IDB connections; reopen once before failing.
+    if (retryOnClosed && isClosedConnectionError(error)) {
+      return openDatabase().then(
+        (reopened) => executeOnDb<T>(reopened, stores, mode, run, false),
+        (openError) => ({ ok: false, code: classifyStorageError(openError, 'open'), error: openError })
+      )
+    }
+
+    return Promise.resolve({ ok: false, code: classifyStorageError(error, 'transaction'), error })
+  }
+
   return new Promise<StorageResult<T>>((resolve) => {
     let settled = false
     let txCompleted = false
@@ -195,17 +223,6 @@ function executeOnDb<T>(
       if (txCompleted && runCompleted) {
         finish({ ok: true, value: resultValue as T })
       }
-    }
-
-    let transaction: IDBTransaction
-
-    try {
-      transaction = db.transaction(stores, mode)
-    } catch (error) {
-      // If the cached connection was closed underneath us, drop it so future calls reopen.
-      resetDbReference(db)
-      finish({ ok: false, code: classifyStorageError(error, 'transaction'), error })
-      return
     }
 
     transaction.oncomplete = () => {
@@ -268,13 +285,13 @@ function runTransaction<T>(
   }
 
   // Fast path: start the transaction synchronously on the already-open connection
-  // so pagehide / visibilitychange flushes enqueue requests in the same turn.
+  // so pagehide / beforeunload flushes enqueue requests in the same turn.
   if (cachedDb) {
-    return executeOnDb<T>(cachedDb, stores, mode, run)
+    return executeOnDb<T>(cachedDb, stores, mode, run, true)
   }
 
   return openDatabase().then(
-    (db) => executeOnDb<T>(db, stores, mode, run),
+    (db) => executeOnDb<T>(db, stores, mode, run, false),
     (error) => ({ ok: false, code: classifyStorageError(error, 'open'), error })
   )
 }
@@ -339,15 +356,9 @@ export function loadDraftRevision(): Promise<StorageResult<number>> {
   )
 }
 
-export function loadDraft(): Promise<StorageResult<unknown | null>> {
-  return loadDraftWithRevision().then((result) =>
-    result.ok ? { ok: true, value: result.value.document } : result
-  )
-}
-
 /**
  * Atomically checks the stored revision, writes pending assets and the draft document,
- * advances the revision, and optionally prunes unreferenced assets in one transaction.
+ * advances the revision, and prunes unreferenced assets in one transaction.
  */
 export async function commitDraft(options: CommitDraftOptions): Promise<CommitDraftResult> {
   type Outcome =
@@ -383,11 +394,6 @@ export async function commitDraft(options: CommitDraftOptions): Promise<CommitDr
           draftsStore.put(options.document, CURRENT_DRAFT_KEY)
           draftsStore.put(nextRevision, DRAFT_REVISION_KEY)
 
-          if (options.gcUnreferenced === false) {
-            resolve({ conflicted: false, revision: nextRevision })
-            return
-          }
-
           const keysReq = assetsStore.getAllKeys()
           keysReq.onsuccess = () => {
             for (const key of keysReq.result) {
@@ -412,7 +418,7 @@ export async function commitDraft(options: CommitDraftOptions): Promise<CommitDr
 }
 
 /**
- * Synchronous single-turn commit for pagehide / visibilitychange flushes:
+ * Synchronous single-turn commit for pagehide / beforeunload flushes:
  * enqueues pending assets, the draft document, and the next revision without waiting
  * on a JS onsuccess callback that may never run once the renderer unloads.
  */
@@ -447,61 +453,6 @@ export function flushDraftOnUnload(options: {
   )
 }
 
-export function saveDraft(document: ZineDocument): Promise<StorageResult<void>> {
-  return runTransaction<void>(
-    DRAFTS_STORE_NAME,
-    'readwrite',
-    (tx) => {
-      tx.objectStore(DRAFTS_STORE_NAME).put(document, CURRENT_DRAFT_KEY)
-    }
-  )
-}
-
-export function deleteDraft(): Promise<StorageResult<void>> {
-  return runTransaction<void>(
-    DRAFTS_STORE_NAME,
-    'readwrite',
-    (tx) => {
-      tx.objectStore(DRAFTS_STORE_NAME).delete(CURRENT_DRAFT_KEY)
-    }
-  )
-}
-
-export async function saveAsset(assetId: string, blob: Blob): Promise<StorageResult<void>> {
-  if (!isStorageAvailable()) {
-    return { ok: false, code: 'unavailable' }
-  }
-
-  let record: StoredAssetRecord
-  try {
-    // Store raw ArrayBuffer + MIME type rather than File/Blob directly to avoid
-    // WebKit/Safari IndexedDB structured-clone bugs with File objects across reloads.
-    const bytes = await blob.arrayBuffer()
-    record = { bytes, type: blob.type }
-  } catch (error) {
-    return { ok: false, code: classifyStorageError(error, 'transaction'), error }
-  }
-
-  return runTransaction<void>(
-    ASSETS_STORE_NAME,
-    'readwrite',
-    (tx) => {
-      tx.objectStore(ASSETS_STORE_NAME).put(record, assetId)
-    }
-  )
-}
-
-export function getAsset(assetId: string): Promise<StorageResult<Blob | null>> {
-  return runTransaction<Blob | null>(
-    ASSETS_STORE_NAME,
-    'readonly',
-    async (tx) => {
-      const record = await requestToPromise(tx.objectStore(ASSETS_STORE_NAME).get(assetId))
-      return hydrateStoredAsset(record)
-    }
-  )
-}
-
 export function getAssets(assetIds: string[]): Promise<StorageResult<Map<string, Blob>>> {
   if (assetIds.length === 0) {
     return Promise.resolve({ ok: true, value: new Map<string, Blob>() })
@@ -528,16 +479,6 @@ export function getAssets(assetIds: string[]): Promise<StorageResult<Map<string,
   )
 }
 
-export function deleteAsset(assetId: string): Promise<StorageResult<void>> {
-  return runTransaction<void>(
-    ASSETS_STORE_NAME,
-    'readwrite',
-    (tx) => {
-      tx.objectStore(ASSETS_STORE_NAME).delete(assetId)
-    }
-  )
-}
-
 export function clearAllDraftData(): Promise<StorageResult<{ revision: number }>> {
   return runTransaction<{ revision: number }>(
     [DRAFTS_STORE_NAME, ASSETS_STORE_NAME],
@@ -557,37 +498,6 @@ export function clearAllDraftData(): Promise<StorageResult<{ revision: number }>
         },
         reject
       )
-    })
-  )
-}
-
-export function gcUnreferencedAssets(referencedAssetIds: Iterable<string>): Promise<StorageResult<number>> {
-  const keep = new Set(referencedAssetIds)
-
-  return runTransaction<number>(
-    ASSETS_STORE_NAME,
-    'readwrite',
-    (tx) => new Promise<number>((resolve, reject) => {
-      const store = tx.objectStore(ASSETS_STORE_NAME)
-      const request = store.getAllKeys()
-
-      request.onsuccess = () => {
-        const keys = request.result
-        let removed = 0
-
-        for (const key of keys) {
-          if (typeof key !== 'string' || !keep.has(key)) {
-            store.delete(key)
-            removed += 1
-          }
-        }
-
-        resolve(removed)
-      }
-
-      request.onerror = () => {
-        reject(request.error ?? new Error('Could not read IndexedDB asset keys.'))
-      }
     })
   )
 }

@@ -16,7 +16,8 @@ import {
 import { clearCachedHtmlImages, forgetCachedHtmlImage } from '~/utils/zineImageCache'
 import { PAGE_H, PAGE_W } from '~/utils/zineLayout'
 import { createShapeDraft } from '~/utils/zineShapes'
-import { clearAllDraftData, saveAsset, type StoredAssetRecord } from '~/utils/zineStorage.client'
+import { createEmptyPageElementIds } from '~/utils/zineDocument'
+import { clearAllDraftData, type StoredAssetRecord } from '~/utils/zineStorage.client'
 
 export type ZineStorePersistenceHooks = {
   onAssetStaged?: (assetId: string, record: StoredAssetRecord) => void
@@ -41,19 +42,12 @@ function createId() {
   return `zine-${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 
-function createInitialPageElementIds(): Record<PageId, string[]> {
-  return PAGE_IDS.reduce((acc, pageId) => {
-    acc[pageId] = []
-    return acc
-  }, {} as Record<PageId, string[]>)
-}
-
-function createInitialZineState(): ZineState {
+export function createInitialZineState(): ZineState {
   return {
     selectedPageId: 'front-cover',
     selectedElementId: null,
     elements: {},
-    pageElementIds: createInitialPageElementIds(),
+    pageElementIds: createEmptyPageElementIds(),
     previewGuides: true,
     exportGuides: true,
     exportSafeMargins: true
@@ -268,11 +262,7 @@ export function useZineStore() {
       }
 
       if (assetRecord) {
-        if (persistenceHooks?.onAssetStaged) {
-          persistenceHooks.onAssetStaged(element.assetId, assetRecord)
-        } else {
-          void saveAsset(element.assetId, blob)
-        }
+        persistenceHooks?.onAssetStaged?.(element.assetId, assetRecord)
       }
 
       insertElement(element)

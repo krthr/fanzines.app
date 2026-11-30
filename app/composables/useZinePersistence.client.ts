@@ -1,13 +1,13 @@
 import { ref, watch, type WatchStopHandle } from 'vue'
-import { useZineStore, setZineStorePersistenceHooks } from '~/composables/useZineStore'
+import { createInitialZineState, useZineStore, setZineStorePersistenceHooks } from '~/composables/useZineStore'
 import { usePageLayouts } from '~/composables/usePageLayouts.client'
 import {
-  createEmptyPageElementIds,
   getDocumentFingerprint,
   getReferencedAssetIds,
   hydrateZineDocument,
   parseZineDocument,
-  serializeZineState
+  serializeZineState,
+  type ZineDocument
 } from '~/utils/zineDocument'
 import {
   clearAllDraftData,
@@ -48,17 +48,16 @@ let isReadyToPersist = false
 let isIncompatibleFormat = false
 let isApplyingHydratedState = false
 let userMutationCount = 0
+let resetEpoch = 0
 let knownRevision = 0
 let lastSavedFingerprint: string | null = null
 let inFlightFingerprint: string | null = null
-let isWriting = false
-let needsFollowUpWrite = false
-let needsForceOverwrite = false
 let debounceTimerId: number | null = null
 let hasPendingSave = false
 let hasConflict = false
 let conflictKind: 'saved' | 'reset' = 'saved'
-let saveGeneration = 0
+let opQueue: Promise<void> = Promise.resolve()
+let activeOpCount = 0
 let broadcastChannel: BroadcastChannel | null = null
 let stopStateWatch: WatchStopHandle | null = null
 let activeListenersCleanup: (() => void) | null = null
@@ -67,6 +66,16 @@ let activeErrorToastId: string | number | undefined
 let activeConflictToastId: string | number | undefined
 let hasShownUnavailableToast = false
 const pendingAssets = new Map<string, StoredAssetRecord>()
+
+function enqueueOp<T>(fn: () => Promise<T>): Promise<T> {
+  activeOpCount += 1
+  const run = opQueue.then(fn, fn)
+  opQueue = run.then(
+    () => { activeOpCount -= 1 },
+    () => { activeOpCount -= 1 }
+  )
+  return run
+}
 
 function clearDebounceTimer() {
   if (debounceTimerId !== null) {
@@ -83,16 +92,13 @@ function postSyncMessage(message: BroadcastPayload) {
   }
 }
 
-function createCleanInitialState() {
-  return {
-    selectedPageId: 'front-cover' as const,
-    selectedElementId: null,
-    elements: {},
-    pageElementIds: createEmptyPageElementIds(),
-    previewGuides: true,
-    exportGuides: true,
-    exportSafeMargins: true
+function collectAssetsToCommit(doc: ZineDocument): Map<string, StoredAssetRecord> {
+  const assetsToCommit = new Map<string, StoredAssetRecord>()
+  for (const assetId of getReferencedAssetIds(doc)) {
+    const staged = pendingAssets.get(assetId)
+    if (staged) assetsToCommit.set(assetId, staged)
   }
+  return assetsToCommit
 }
 
 export function useZinePersistence() {
@@ -100,6 +106,11 @@ export function useZinePersistence() {
   const { forgetLayouts } = usePageLayouts()
   const toast = useToast()
   const { t } = useI18n()
+
+  function isConflictToastOpen(): boolean {
+    if (activeConflictToastId === undefined) return false
+    return toast.toasts.value.some((item) => item.id === activeConflictToastId && item.open !== false)
+  }
 
   function dismissConflictToast() {
     if (activeConflictToastId !== undefined) {
@@ -119,6 +130,7 @@ export function useZinePersistence() {
   function reportIncompatibleVersion() {
     isIncompatibleFormat = true
     isReadyToPersist = false
+    pendingAssets.clear()
     persistenceStatus.value = 'error'
 
     if (activeErrorCode === 'incompatible') return
@@ -135,6 +147,7 @@ export function useZinePersistence() {
   function reportStorageFailure(code: StorageErrorCode) {
     if (code === 'unavailable') {
       persistenceStatus.value = 'unavailable'
+      pendingAssets.clear()
       if (hasShownUnavailableToast) return
       hasShownUnavailableToast = true
 
@@ -174,6 +187,7 @@ export function useZinePersistence() {
     dismissConflictToast()
     activeConflictToastId = toast.add({
       color: 'warning',
+      duration: 0,
       title: kind === 'reset'
         ? t('editor.persistence.otherTabResetTitle')
         : t('editor.persistence.otherTabUpdatedTitle'),
@@ -201,7 +215,6 @@ export function useZinePersistence() {
   function enterConflictState(kind: 'saved' | 'reset') {
     clearDebounceTimer()
     hasPendingSave = false
-    needsFollowUpWrite = false
     hasConflict = true
     conflictKind = kind
     persistenceStatus.value = 'conflict'
@@ -228,67 +241,47 @@ export function useZinePersistence() {
     }
   }
 
-  async function persistCurrentDraft(options: { forceOverwrite?: boolean, immediate?: boolean } = {}) {
-    const { forceOverwrite = false, immediate = false } = options
-
-    clearDebounceTimer()
-    hasPendingSave = false
+  async function runCommit(options: { forceOverwrite?: boolean } = {}) {
+    const { forceOverwrite = false } = options
 
     if (!isReadyToPersist || isIncompatibleFormat || persistenceStatus.value === 'unavailable') return
     if (hasConflict && !forceOverwrite) return
-
-    if (isWriting) {
-      needsFollowUpWrite = true
-      if (forceOverwrite) needsForceOverwrite = true
-      return
-    }
 
     const doc = serializeZineState(state.value)
     const fingerprint = getDocumentFingerprint(doc)
 
     if (!forceOverwrite && fingerprint === lastSavedFingerprint) {
       if (persistenceStatus.value === 'saving') {
-        persistenceStatus.value = 'saved'
+        persistenceStatus.value = knownRevision > 0 ? 'saved' : 'idle'
       }
       return
     }
 
-    const referencedIds = getReferencedAssetIds(doc)
-    const assetsToCommit = new Map<string, StoredAssetRecord>()
-    for (const assetId of referencedIds) {
-      const staged = pendingAssets.get(assetId)
-      if (staged) assetsToCommit.set(assetId, staged)
-    }
+    const epochAtStart = resetEpoch
+    const assetsToCommit = collectAssetsToCommit(doc)
 
-    isWriting = true
     inFlightFingerprint = fingerprint
-    needsFollowUpWrite = false
     persistenceStatus.value = 'saving'
 
-    const generation = ++saveGeneration
     const result = await commitDraft({
       document: doc,
       expectedRevision: forceOverwrite ? null : knownRevision,
-      pendingAssets: assetsToCommit,
-      gcUnreferenced: true
+      pendingAssets: assetsToCommit
     })
 
-    if (generation !== saveGeneration) {
-      isWriting = false
-      inFlightFingerprint = null
-      needsFollowUpWrite = false
-      return
-    }
-
-    isWriting = false
     inFlightFingerprint = null
+
+    // If the user triggered Reset while this write was executing, the queued reset op handles cleanup.
+    if (resetEpoch !== epochAtStart) return
 
     if (result.ok) {
       knownRevision = result.value.revision
       lastSavedFingerprint = fingerprint
+      hasConflict = false
       for (const assetId of assetsToCommit.keys()) {
         pendingAssets.delete(assetId)
       }
+      dismissConflictToast()
       dismissErrorToast()
       postSyncMessage({
         type: 'draft-saved',
@@ -297,23 +290,19 @@ export function useZinePersistence() {
         updatedAt: doc.updatedAt
       })
 
-      // Re-check live state so edits (or reverts) made while this write was in flight are never lost.
+      // Re-check live state so edits or reverts made while this write was in flight are never lost.
       const latestFingerprint = getDocumentFingerprint(serializeZineState(state.value))
-      if (latestFingerprint !== lastSavedFingerprint || needsFollowUpWrite || needsForceOverwrite || hasPendingSave) {
-        const shouldForce = needsForceOverwrite
-        needsFollowUpWrite = false
-        needsForceOverwrite = false
+      if (latestFingerprint !== lastSavedFingerprint) {
         persistenceStatus.value = 'saving'
-        if (immediate || shouldForce || debounceTimerId === null) {
-          void persistCurrentDraft({ immediate, forceOverwrite: shouldForce })
+        if (debounceTimerId === null) {
+          hasPendingSave = false
+          void enqueueOp(() => runCommit())
         }
-      } else {
+      } else if (!hasPendingSave) {
         persistenceStatus.value = 'saved'
       }
       return
     }
-
-    needsFollowUpWrite = false
 
     if (result.code === 'conflict') {
       enterConflictState('saved')
@@ -323,40 +312,40 @@ export function useZinePersistence() {
     reportStorageFailure(result.code)
   }
 
+  function persistCurrentDraft(options: { forceOverwrite?: boolean } = {}) {
+    clearDebounceTimer()
+    hasPendingSave = false
+    return enqueueOp(() => runCommit(options))
+  }
+
   function flushPendingSave(options: { unload?: boolean } = {}) {
-    if (!hasPendingSave && debounceTimerId === null && !needsFollowUpWrite) return
+    if (!hasPendingSave && debounceTimerId === null) return
     if (!isReadyToPersist || isIncompatibleFormat || hasConflict || persistenceStatus.value === 'unavailable') return
 
-    if (options.unload) {
+    // Only use the single-turn fire-and-forget unload write during actual pagehide/beforeunload
+    // when no queued transaction is already running.
+    if (options.unload && activeOpCount === 0) {
       clearDebounceTimer()
       hasPendingSave = false
-      needsFollowUpWrite = false
 
       const doc = serializeZineState(state.value)
       const fingerprint = getDocumentFingerprint(doc)
       if (fingerprint === lastSavedFingerprint) return
 
-      const referencedIds = getReferencedAssetIds(doc)
-      const assetsToCommit = new Map<string, StoredAssetRecord>()
-      for (const assetId of referencedIds) {
-        const staged = pendingAssets.get(assetId)
-        if (staged) assetsToCommit.set(assetId, staged)
-      }
-
+      const assetsToCommit = collectAssetsToCommit(doc)
       const nextRevision = knownRevision + 1
-      const generation = ++saveGeneration
+
       void flushDraftOnUnload({
         document: doc,
         nextRevision,
         pendingAssets: assetsToCommit
       }).then((result) => {
-        if (generation !== saveGeneration || !result.ok) return
+        if (!result.ok) return
         knownRevision = result.value.revision
         lastSavedFingerprint = fingerprint
         for (const assetId of assetsToCommit.keys()) {
           pendingAssets.delete(assetId)
         }
-        persistenceStatus.value = 'saved'
         postSyncMessage({
           type: 'draft-saved',
           tabId,
@@ -367,7 +356,7 @@ export function useZinePersistence() {
       return
     }
 
-    void persistCurrentDraft({ immediate: true })
+    void persistCurrentDraft()
   }
 
   function scheduleSave() {
@@ -380,7 +369,7 @@ export function useZinePersistence() {
     // Keep conflict state visible until the user explicitly chooses to reload or keep this version.
     if (hasConflict) {
       persistenceStatus.value = 'conflict'
-      if (activeConflictToastId === undefined) {
+      if (!isConflictToastOpen()) {
         showConflictToast(conflictKind)
       }
       return
@@ -393,20 +382,14 @@ export function useZinePersistence() {
     if (fingerprint === targetFingerprint) {
       clearDebounceTimer()
       hasPendingSave = false
-      needsFollowUpWrite = false
-      if (!isWriting && persistenceStatus.value === 'saving') {
-        persistenceStatus.value = lastSavedFingerprint !== null ? 'saved' : 'idle'
+      if (inFlightFingerprint === null && persistenceStatus.value === 'saving') {
+        persistenceStatus.value = knownRevision > 0 ? 'saved' : 'idle'
       }
       return
     }
 
     hasPendingSave = true
     persistenceStatus.value = 'saving'
-
-    if (isWriting) {
-      needsFollowUpWrite = true
-      return
-    }
 
     clearDebounceTimer()
     debounceTimerId = window.setTimeout(() => {
@@ -415,7 +398,7 @@ export function useZinePersistence() {
     }, SAVE_DEBOUNCE_MS)
   }
 
-  async function hydrateFromStorage(options: { force?: boolean, showRestoredToast?: boolean } = {}) {
+  async function runHydrate(options: { force?: boolean, showRestoredToast?: boolean } = {}) {
     const { force = false, showRestoredToast = true } = options
 
     if (!force && hasHydratedOnce) {
@@ -439,10 +422,11 @@ export function useZinePersistence() {
       isReadyToPersist = false
       isHydratingInitial.value = false
       reportStorageFailure(loaded.code)
+      if (force && hasConflict) showConflictToast(conflictKind)
       return
     }
 
-    // If the user edited during an async forced reload, keep their fresh edits and the conflict banner.
+    // If the user edited during an async forced reload, keep their fresh edits and the conflict toast.
     if (force && userMutationCount !== mutationsBeforeLoad) {
       if (hasConflict) showConflictToast(conflictKind)
       return
@@ -452,8 +436,7 @@ export function useZinePersistence() {
       knownRevision = loaded.value.revision
 
       if (force) {
-        ++saveGeneration
-        const cleanState = createCleanInitialState()
+        const cleanState = createInitialZineState()
         const cleanFingerprint = getDocumentFingerprint(serializeZineState(cleanState))
         isApplyingHydratedState = true
         try {
@@ -463,7 +446,6 @@ export function useZinePersistence() {
           lastSavedFingerprint = cleanFingerprint
           clearDebounceTimer()
           hasPendingSave = false
-          needsFollowUpWrite = false
           hasConflict = false
           isIncompatibleFormat = false
           isReadyToPersist = true
@@ -490,8 +472,15 @@ export function useZinePersistence() {
       hasHydratedOnce = true
       isHydratingInitial.value = false
 
-      if (parsed.reason === 'unsupported-version') {
+      if (parsed.reason === 'unsupported-version' || parsed.reason === 'migration-failed') {
+        hasConflict = false
+        dismissConflictToast()
         reportIncompatibleVersion()
+        return
+      }
+
+      if (force && hasConflict) {
+        showConflictToast(conflictKind)
         return
       }
 
@@ -508,6 +497,7 @@ export function useZinePersistence() {
       isReadyToPersist = false
       isHydratingInitial.value = false
       reportStorageFailure(assetsResult.code)
+      if (force && hasConflict) showConflictToast(conflictKind)
       return
     }
 
@@ -537,7 +527,6 @@ export function useZinePersistence() {
 
     const hydratedFingerprint = getDocumentFingerprint(serializeZineState(hydrated.state))
 
-    ++saveGeneration
     isApplyingHydratedState = true
     try {
       hydrateZineState(hydrated.state)
@@ -547,7 +536,6 @@ export function useZinePersistence() {
       pendingAssets.clear()
       clearDebounceTimer()
       hasPendingSave = false
-      needsFollowUpWrite = false
       hasConflict = false
       isIncompatibleFormat = false
       isReadyToPersist = true
@@ -568,44 +556,62 @@ export function useZinePersistence() {
     )
   }
 
-  async function reloadDraftFromStorage() {
+  function reloadDraftFromStorage() {
     dismissConflictToast()
-    await hydrateFromStorage({ force: true, showRestoredToast: false })
+    return enqueueOp(() => runHydrate({ force: true, showRestoredToast: false }))
   }
 
-  async function keepLocalDraftOverConflict() {
+  function keepLocalDraftOverConflict() {
     dismissConflictToast()
+    const epochAtStart = resetEpoch
 
-    // Ensure every live image element has staged bytes in case the other tab cleared assets.
-    const imageElements = Object.values(state.value.elements).filter(
-      (element) => element.type === 'image' && !pendingAssets.has(element.assetId)
-    )
+    return enqueueOp(async () => {
+      if (resetEpoch !== epochAtStart) return
 
-    await Promise.all(imageElements.map(async (element) => {
-      if (element.type !== 'image') return
-      try {
-        const response = await fetch(element.src)
-        const blob = await response.blob()
-        const bytes = await blob.arrayBuffer()
-        pendingAssets.set(element.assetId, { bytes, type: blob.type })
-      } catch {
-        // If a live blob URL can't be re-read, commit still preserves existing IDB blobs.
+      // Ensure every live image element has staged bytes in case the other tab cleared assets.
+      const imageElements = Object.values(state.value.elements).filter(
+        (element) => element.type === 'image' && !pendingAssets.has(element.assetId)
+      )
+
+      const staged = await Promise.all(imageElements.map(async (element) => {
+        if (element.type !== 'image') return null
+        try {
+          const response = await fetch(element.src)
+          const blob = await response.blob()
+          const bytes = await blob.arrayBuffer()
+          return [element.assetId, { bytes, type: blob.type }] as const
+        } catch {
+          return null
+        }
+      }))
+
+      if (resetEpoch !== epochAtStart) return
+
+      for (const entry of staged) {
+        if (entry) pendingAssets.set(entry[0], entry[1])
       }
-    }))
 
-    hasConflict = false
-    await persistCurrentDraft({ forceOverwrite: true, immediate: true })
+      await runCommit({ forceOverwrite: true })
+    })
   }
 
-  async function checkRemoteRevisionOnRemount() {
-    if (!isStorageAvailable() || isIncompatibleFormat) return
+  function checkRemoteRevisionOnRemount() {
+    return enqueueOp(async () => {
+      if (!isStorageAvailable() || isIncompatibleFormat) return
 
-    const revisionResult = await loadDraftRevision()
-    if (!revisionResult.ok) return
+      const revisionResult = await loadDraftRevision()
+      if (!revisionResult.ok) return
 
-    if (revisionResult.value !== knownRevision) {
-      enterConflictState('saved')
-    }
+      if (revisionResult.value !== knownRevision) {
+        // If this tab has no local edits yet, silently pull the newer remote draft instead of nagging.
+        if (Object.keys(state.value.elements).length === 0 && !hasPendingSave) {
+          await runHydrate({ force: true, showRestoredToast: true })
+          return
+        }
+
+        enterConflictState('saved')
+      }
+    })
   }
 
   function handleBroadcastMessage(event: MessageEvent<BroadcastPayload>) {
@@ -620,7 +626,8 @@ export function useZinePersistence() {
 
   function handleVisibilityChange() {
     if (document.visibilityState === 'hidden') {
-      flushPendingSave({ unload: true })
+      // Use a regular revision-checked save on tab switch so errors and conflicts are never swallowed.
+      flushPendingSave()
     }
   }
 
@@ -631,25 +638,23 @@ export function useZinePersistence() {
   function registerStoreHooks() {
     setZineStorePersistenceHooks({
       onAssetStaged: (assetId, record) => {
+        if (persistenceStatus.value === 'unavailable' || isIncompatibleFormat) return
         pendingAssets.set(assetId, record)
       },
       onAssetUnreferenced: (assetId) => {
         pendingAssets.delete(assetId)
       },
-      onReset: async () => {
-        const generation = ++saveGeneration
+      onReset: () => {
+        resetEpoch += 1
         clearDebounceTimer()
         hasPendingSave = false
-        needsFollowUpWrite = false
-        needsForceOverwrite = false
-        isWriting = false
-        inFlightFingerprint = null
         hasConflict = false
         isIncompatibleFormat = false
         wasDraftRestored.value = false
         pendingAssets.clear()
         dismissConflictToast()
-        lastSavedFingerprint = getDocumentFingerprint(serializeZineState(state.value))
+        const resetFingerprint = getDocumentFingerprint(serializeZineState(state.value))
+        lastSavedFingerprint = resetFingerprint
 
         if (!isStorageAvailable()) {
           isReadyToPersist = false
@@ -658,23 +663,28 @@ export function useZinePersistence() {
         }
 
         isReadyToPersist = true
-        persistenceStatus.value = 'idle'
+        persistenceStatus.value = 'saving'
 
-        const result = await clearAllDraftData()
-        if (generation !== saveGeneration) return
+        return enqueueOp(async () => {
+          const result = await clearAllDraftData()
+          if (result.ok) {
+            knownRevision = result.value.revision
+            dismissErrorToast()
+            postSyncMessage({
+              type: 'draft-reset',
+              tabId,
+              revision: knownRevision,
+              updatedAt: new Date().toISOString()
+            })
 
-        if (result.ok) {
-          knownRevision = result.value.revision
-          dismissErrorToast()
-          postSyncMessage({
-            type: 'draft-reset',
-            tabId,
-            revision: knownRevision,
-            updatedAt: new Date().toISOString()
-          })
-        } else {
-          reportStorageFailure(result.code)
-        }
+            const currentFingerprint = getDocumentFingerprint(serializeZineState(state.value))
+            if (currentFingerprint === resetFingerprint && !hasPendingSave) {
+              persistenceStatus.value = 'idle'
+            }
+          } else {
+            reportStorageFailure(result.code)
+          }
+        })
       }
     })
   }
@@ -736,7 +746,7 @@ export function useZinePersistence() {
     }
 
     isHydratingInitial.value = true
-    return hydrateFromStorage()
+    return enqueueOp(() => runHydrate())
   }
 
   function stopPersistence() {
@@ -756,9 +766,6 @@ export function useZinePersistence() {
     isHydratingInitial,
     wasDraftRestored,
     startPersistence,
-    stopPersistence,
-    flushPendingSave,
-    reloadDraftFromStorage,
-    keepLocalDraftOverConflict
+    stopPersistence
   }
 }

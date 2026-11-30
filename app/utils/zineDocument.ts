@@ -88,6 +88,7 @@ const TEXT_STYLE_SET = new Set<string>(['normal', 'bold', 'italic'])
 const TEXT_ALIGN_SET = new Set<string>(['left', 'center', 'right'])
 const LINE_DASH_SET = new Set<string>(['dashed', 'dotted'])
 const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 // Future schema migrations step one version at a time: DOCUMENT_MIGRATIONS[1] maps v1 -> v2, etc.
 const DOCUMENT_MIGRATIONS: Record<number, ZineDocumentMigration> = {}
@@ -542,6 +543,10 @@ export function parseZineDocument(raw: unknown): ParseZineDocumentResult {
 
   const validatedElements: Record<string, SerializedZineElement> = {}
   for (const [key, rawElement] of Object.entries(migrated.elements)) {
+    if (FORBIDDEN_KEYS.has(key)) {
+      droppedElementCount += 1
+      continue
+    }
     const validated = validateElement(key, rawElement, warnings)
     if (validated) {
       validatedElements[key] = validated
@@ -560,12 +565,12 @@ export function parseZineDocument(raw: unknown): ParseZineDocumentResult {
       if (!Array.isArray(rawIds)) continue
 
       for (const id of rawIds) {
-        if (typeof id !== 'string' || placedIds.has(id)) {
+        if (typeof id !== 'string' || FORBIDDEN_KEYS.has(id) || placedIds.has(id)) {
           droppedDanglingIdCount += 1
           continue
         }
 
-        const element = validatedElements[id]
+        const element = Object.hasOwn(validatedElements, id) ? validatedElements[id] : undefined
         if (!element || element.pageId !== pageId) {
           droppedDanglingIdCount += 1
           continue
