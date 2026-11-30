@@ -2,7 +2,7 @@ import { expect } from 'e2e'
 import { PAGE_H, PAGE_W, pagePoint, tapCanvas, waitForKonvaFrame } from './helpers/canvas'
 import { addTextAndCommit, blurActiveControl, editSelectedText, readMeasures, selectedTextCenter, test } from './helpers/editor'
 
-test.describe('Inline text editing', { requires: ['browser'] }, () => {
+test.describe('Inline text editing', () => {
   test('reopens a blurred draft, cancels changes with Escape and saves with the keyboard shortcut', async ({ openEditor, screen, browser }) => {
     const editor = await openEditor()
     await editor.addText.tap()

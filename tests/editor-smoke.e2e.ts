@@ -47,7 +47,7 @@ async function openTwoPageReview(editor: Editor, screen: Screen, browser: Browse
   return screen.getByRole('region', 'Sheet review')
 }
 
-test.describe('Editor smoke flow', { requires: ['browser'] }, () => {
+test.describe('Editor smoke flow', () => {
   test('opens on an empty front cover', async ({ openEditor, screen }) => {
     const editor = await openEditor()
     await expect(editor.pages).toBeVisible()

@@ -12,7 +12,7 @@ const locales = [
   }
 ]
 
-test.describe('Landing pages and locale switching', { requires: ['browser'] }, () => {
+test.describe('Landing pages and locale switching', () => {
   test('mounts the Spanish editor and removes its loading fallback', async ({ app, browser, screen }) => {
     await app.open('/editor')
 

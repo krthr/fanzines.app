@@ -2,7 +2,7 @@ import { expect } from 'e2e'
 import { addShape, blurActiveControl, getInspectorRoot, measureInput, openExactMeasures, test } from './helpers/editor'
 import { waitForKonvaFrame } from './helpers/canvas'
 
-test.describe('keyboard shortcut isolation and desktop spread mode', { requires: ['browser'] }, () => {
+test.describe('keyboard shortcut isolation and desktop spread mode', () => {
   test.describe('desktop keyboard isolation and spread clicks', () => {
     test.beforeEach(async ({ desktop }) => {
       test.skip(!desktop, 'Desktop layout only')
