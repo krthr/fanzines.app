@@ -141,7 +141,11 @@
   "editor": {
     "brand": {
       "title": "Editor de fanzines",
-      "status": "Pliego A4 · 8 páginas"
+      "status": "Pliego A4 · 8 páginas",
+      "statusSaving": "Pliego A4 · Guardando…",
+      "statusSaved": "Pliego A4 · Guardado localmente",
+      "statusError": "Pliego A4 · No se pudo guardar",
+      "statusUnavailable": "Pliego A4 · Sin guardado local"
     },
     "steps": {
       "label": "Pasos para imprimir",
@@ -462,6 +466,22 @@
       "overflowText": "{skipped} porque no quedaban páginas disponibles.",
       "largeTitle": "Imagen grande | Imágenes grandes",
       "largeText": "La imagen es grande; si el editor va lento, prueba con una versión más pequeña. | {count} imágenes son grandes; si el editor va lento, prueba con versiones más pequeñas."
+    },
+    "persistence": {
+      "restoredTitle": "Borrador restaurado",
+      "restoredDescription": "Se cargó tu fanzine anterior desde este navegador.",
+      "restoredMissingImagesDescription": "Se cargó tu fanzine anterior, aunque algunas imágenes no se pudieron recuperar.",
+      "quotaTitle": "Almacenamiento lleno",
+      "quotaDescription": "No se pudo guardar el borrador en este navegador. Prueba quitando imágenes grandes o exporta tu PDF.",
+      "saveFailedTitle": "No se pudo guardar",
+      "saveFailedDescription": "Tus últimos cambios no se pudieron guardar en este navegador. Exporta tu PDF antes de cerrar.",
+      "unavailableTitle": "Guardado local no disponible",
+      "unavailableDescription": "Este navegador no permite guardar borradores aquí. Puedes seguir editando y exportar tu PDF.",
+      "otherTabUpdatedTitle": "Borrador actualizado en otra pestaña",
+      "otherTabUpdatedDescription": "Recarga para ver los últimos cambios, o sigue editando aquí para reemplazarlos.",
+      "otherTabResetTitle": "Borrador reiniciado en otra pestaña",
+      "otherTabResetDescription": "El fanzine se borró en otra pestaña. Recarga para empezar de cero, o sigue editando aquí.",
+      "reloadDraft": "Recargar borrador"
     }
   },
   "error": {

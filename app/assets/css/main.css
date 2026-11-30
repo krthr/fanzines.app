@@ -185,6 +185,10 @@ select {
   white-space: nowrap;
 }
 
+.ed-brand-status.is-error {
+  color: var(--orange);
+}
+
 @media (max-width: 1023.98px) {
   .ed-topbar {
     height: 56px;

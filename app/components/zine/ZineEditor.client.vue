@@ -26,6 +26,7 @@ import { useZineExport, type ExportInputMethod } from '~/composables/useZineExpo
 import { useTrackedZinePageSelection } from '~/composables/useTrackedZinePageSelection.client'
 import { useZinePageLabels } from '~/composables/useZinePageLabels'
 import { usePageLayouts } from '~/composables/usePageLayouts.client'
+import { useZinePersistence } from '~/composables/useZinePersistence.client'
 
 type TextInputMethod = 'top_bar' | 'empty_state_link' | 'mobile_bar'
 type ShapeInputMethod = 'top_bar' | 'mobile_bar'
@@ -49,6 +50,7 @@ const { removeSelected } = useZineElementActions()
 const { isExporting, exportError, exportPdf } = useZineExport()
 const { selectTrackedPage } = useTrackedZinePageSelection()
 const { forgetLayouts } = usePageLayouts()
+const { persistenceStatus, startPersistence, stopPersistence } = useZinePersistence()
 const {
   mode,
   prefersSpread,
@@ -249,6 +251,7 @@ function handleKeydown(event: KeyboardEvent) {
 
 onMounted(() => {
   resetView()
+  startPersistence()
   desktopMediaQuery = window.matchMedia('(min-width: 1024px)')
   const syncDesktopLayout = () => {
     isDesktopLayout.value = Boolean(desktopMediaQuery?.matches)
@@ -270,6 +273,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopPersistence()
   removeDesktopMediaQueryListener?.()
   window.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('dragover', preventDefaultFileDragOver)
@@ -297,7 +301,7 @@ onBeforeUnmount(() => {
     >
 
     <header class="ed-topbar">
-      <EditorBrand />
+      <EditorBrand :persistence-status="persistenceStatus" />
 
       <template v-if="mode === 'design'">
         <div v-if="isDesktopLayout" class="add">

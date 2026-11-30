@@ -141,7 +141,11 @@
   "editor": {
     "brand": {
       "title": "Zine editor",
-      "status": "A4 sheet · 8 pages"
+      "status": "A4 sheet · 8 pages",
+      "statusSaving": "A4 sheet · Saving…",
+      "statusSaved": "A4 sheet · Saved locally",
+      "statusError": "A4 sheet · Could not save locally",
+      "statusUnavailable": "A4 sheet · Local save unavailable"
     },
     "steps": {
       "label": "Steps to print",
@@ -462,6 +466,22 @@
       "overflowText": "{skipped} because there were no pages left.",
       "largeTitle": "Large image | Large images",
       "largeText": "The image is large; if the editor feels slow, try a smaller version. | {count} images are large; if the editor feels slow, try smaller versions."
+    },
+    "persistence": {
+      "restoredTitle": "Draft restored",
+      "restoredDescription": "Your previous zine was loaded from this browser.",
+      "restoredMissingImagesDescription": "Your previous zine was loaded, though some images could not be restored.",
+      "quotaTitle": "Browser storage is full",
+      "quotaDescription": "Could not save your draft locally. Try removing large images or export your PDF.",
+      "saveFailedTitle": "Could not save locally",
+      "saveFailedDescription": "Your latest changes could not be saved in this browser. Export your PDF before closing.",
+      "unavailableTitle": "Local save unavailable",
+      "unavailableDescription": "This browser does not allow saving drafts here. You can keep editing and export your PDF.",
+      "otherTabUpdatedTitle": "Draft updated in another tab",
+      "otherTabUpdatedDescription": "Reload to see the latest changes, or keep editing here to replace them.",
+      "otherTabResetTitle": "Draft reset in another tab",
+      "otherTabResetDescription": "The zine was cleared in another tab. Reload to start fresh, or keep editing here.",
+      "reloadDraft": "Reload draft"
     }
   },
   "error": {
