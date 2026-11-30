@@ -116,6 +116,11 @@ export default defineNuxtConfig({
         disableSessionRecording: true,
         config: {
           defaults: '2026-01-30',
+          disable_surveys: true,
+          disable_product_tours: true,
+          disable_conversations: true,
+          capture_heatmaps: false,
+          capture_dead_clicks: false,
           capture_exceptions: {
             capture_unhandled_errors: true,
             capture_unhandled_rejections: true,
