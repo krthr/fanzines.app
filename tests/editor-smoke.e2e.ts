@@ -80,7 +80,7 @@ test.describe('Editor smoke flow', () => {
     await expect(screen.getByText('2 of 8 pages have content')).toBeVisible()
   })
 
-  test('returns to an empty front cover after reviewing a populated zine', async ({ openEditor, screen, browser }) => {
+  test('resets on desktop and restores the draft on mobile reload after reviewing a populated zine', async ({ openEditor, screen, browser }) => {
     const editor = await openEditor()
     const review = await openTwoPageReview(editor, screen, browser)
     const preview = review.getByTestId('sheet-preview')
@@ -96,6 +96,11 @@ test.describe('Editor smoke flow', () => {
         await dialog.accept()
       })
       await editor.pages.getByRole('button', 'Reset zine').tap()
+      expect(confirmations).toEqual([expect.stringMatching(/^confirm: .*Reset the zine/)])
+      await expect(screen.getByRole('image', '0 of 8 pages have content')).toBeVisible()
+      await expect(screen.getByTestId('active-page')).toBeVisible()
+      await expect(editor.pages.getByTestId('page-tile-front-cover')).toHaveAttribute('aria-current', 'page')
+      await expect(screen.getByText(/Drop your photos/i)).toBeVisible()
     } else {
       await addShape(editor, 'Line')
       await screen.getByRole('button', 'Delete').tap()
@@ -105,14 +110,10 @@ test.describe('Editor smoke flow', () => {
       await browser.keyboard.press('Escape')
       await drawer.waitFor({ state: 'hidden' })
       await browser.reload()
+      await expect(screen.getByTestId('active-page')).toBeVisible()
+      await expect(editor.pages.getByTestId('page-tile-p1')).toHaveAttribute('aria-current', 'page')
+      await expect(screen.getByText('Draft restored')).toBeVisible()
+      await expect(screen.getByText(/Drop your photos/i)).toBeHidden()
     }
-
-    if (editor.desktop) {
-      expect(confirmations).toEqual([expect.stringMatching(/^confirm: .*Reset the zine/)])
-      await expect(screen.getByRole('image', '0 of 8 pages have content')).toBeVisible()
-    }
-    await expect(screen.getByTestId('active-page')).toBeVisible()
-    await expect(editor.pages.getByTestId('page-tile-front-cover')).toHaveAttribute('aria-current', 'page')
-    await expect(screen.getByText(/Drop your photos/i)).toBeVisible()
   })
 })

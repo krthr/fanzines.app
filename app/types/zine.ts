@@ -53,6 +53,7 @@ export type BaseElement = {
 
 export type ImageElement = BaseElement & {
   type: 'image'
+  assetId: string
   src: string
   fileName?: string
   naturalWidth: number

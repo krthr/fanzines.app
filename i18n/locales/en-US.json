@@ -141,7 +141,12 @@
   "editor": {
     "brand": {
       "title": "Zine editor",
-      "status": "A4 sheet · 8 pages"
+      "status": "A4 sheet · 8 pages",
+      "statusSaving": "A4 sheet · Saving…",
+      "statusSaved": "A4 sheet · Saved locally",
+      "statusConflict": "A4 sheet · Updated in another tab",
+      "statusError": "A4 sheet · Could not save locally",
+      "statusUnavailable": "A4 sheet · Local save unavailable"
     },
     "steps": {
       "label": "Steps to print",
@@ -462,6 +467,26 @@
       "overflowText": "{skipped} because there were no pages left.",
       "largeTitle": "Large image | Large images",
       "largeText": "The image is large; if the editor feels slow, try a smaller version. | {count} images are large; if the editor feels slow, try smaller versions."
+    },
+    "persistence": {
+      "restoredTitle": "Draft restored",
+      "restoredDescription": "Your previous zine was loaded from this browser.",
+      "restoredMissingImagesDescription": "Your previous zine was loaded, though some images could not be restored.",
+      "restoredOnlyMissingImagesDescription": "The saved draft only had images that could not be restored from this browser.",
+      "quotaTitle": "Browser storage is full",
+      "quotaDescription": "Could not save your draft locally. Try removing large images or export your PDF.",
+      "saveFailedTitle": "Could not save locally",
+      "saveFailedDescription": "Your latest changes could not be saved in this browser. Export your PDF before closing.",
+      "unavailableTitle": "Local save unavailable",
+      "unavailableDescription": "This browser does not allow saving drafts here. You can keep editing and export your PDF.",
+      "incompatibleTitle": "Newer draft format found",
+      "incompatibleDescription": "This browser has a draft from a newer version of Fanzines. Autosave is paused so it is not overwritten. Reload the app or reset the zine to start fresh.",
+      "otherTabUpdatedTitle": "Draft updated in another tab",
+      "otherTabUpdatedDescription": "Autosave is paused here so nothing gets overwritten. Reload the latest draft or keep this version.",
+      "otherTabResetTitle": "Draft reset in another tab",
+      "otherTabResetDescription": "The zine was cleared in another tab. Autosave is paused here. Reload to start fresh or keep this version.",
+      "reloadDraft": "Reload draft",
+      "keepLocalDraft": "Keep this version"
     }
   },
   "error": {

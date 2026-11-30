@@ -16,6 +16,20 @@ import {
 import { clearCachedHtmlImages, forgetCachedHtmlImage } from '~/utils/zineImageCache'
 import { PAGE_H, PAGE_W } from '~/utils/zineLayout'
 import { createShapeDraft } from '~/utils/zineShapes'
+import { createEmptyPageElementIds } from '~/utils/zineDocument'
+import { clearAllDraftData, type StoredAssetRecord } from '~/utils/zineStorage.client'
+
+export type ZineStorePersistenceHooks = {
+  onAssetStaged?: (assetId: string, record: StoredAssetRecord) => void
+  onAssetUnreferenced?: (assetId: string) => void
+  onReset?: () => Promise<void> | void
+}
+
+let persistenceHooks: ZineStorePersistenceHooks | null = null
+
+export function setZineStorePersistenceHooks(hooks: ZineStorePersistenceHooks | null) {
+  persistenceHooks = hooks
+}
 
 const MAX_WARN_SIZE = 8 * 1024 * 1024
 const MAX_IMAGE_LONG_EDGE = 2400
@@ -28,19 +42,12 @@ function createId() {
   return `zine-${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 
-function createInitialPageElementIds(): Record<PageId, string[]> {
-  return PAGE_IDS.reduce((acc, pageId) => {
-    acc[pageId] = []
-    return acc
-  }, {} as Record<PageId, string[]>)
-}
-
-function createInitialZineState(): ZineState {
+export function createInitialZineState(): ZineState {
   return {
     selectedPageId: 'front-cover',
     selectedElementId: null,
     elements: {},
-    pageElementIds: createInitialPageElementIds(),
+    pageElementIds: createEmptyPageElementIds(),
     previewGuides: true,
     exportGuides: true,
     exportSafeMargins: true
@@ -75,7 +82,7 @@ function createCanvasBlob(canvas: HTMLCanvasElement, mimeType: string, quality?:
   })
 }
 
-async function createDownsampledImageUrl(image: HTMLImageElement, file: File) {
+async function createDownsampledImage(image: HTMLImageElement, file: File) {
   const longEdge = Math.max(image.naturalWidth, image.naturalHeight)
   if (longEdge <= MAX_IMAGE_LONG_EDGE) return null
 
@@ -94,7 +101,10 @@ async function createDownsampledImageUrl(image: HTMLImageElement, file: File) {
   const mimeType = file.type === 'image/png' ? 'image/png' : 'image/jpeg'
   const blob = await createCanvasBlob(canvas, mimeType, mimeType === 'image/jpeg' ? 0.9 : undefined)
 
-  return URL.createObjectURL(blob)
+  return {
+    blob,
+    src: URL.createObjectURL(blob)
+  }
 }
 
 async function prepareImageFile(file: File) {
@@ -102,10 +112,11 @@ async function prepareImageFile(file: File) {
 
   try {
     const originalImage = await loadImageFromObjectUrl(originalSrc)
-    const downsampledSrc = await createDownsampledImageUrl(originalImage, file)
+    const downsampled = await createDownsampledImage(originalImage, file)
 
-    if (!downsampledSrc) {
+    if (!downsampled) {
       return {
+        blob: file,
         src: originalSrc,
         image: originalImage
       }
@@ -115,11 +126,12 @@ async function prepareImageFile(file: File) {
 
     try {
       return {
-        src: downsampledSrc,
-        image: await loadImageFromObjectUrl(downsampledSrc)
+        blob: downsampled.blob,
+        src: downsampled.src,
+        image: await loadImageFromObjectUrl(downsampled.src)
       }
     } catch {
-      URL.revokeObjectURL(downsampledSrc)
+      URL.revokeObjectURL(downsampled.src)
       throw new Error('The downsampled image could not be loaded.')
     }
   } catch (error) {
@@ -184,6 +196,28 @@ export function useZineStore() {
     state.value.selectedElementId = element.id
   }
 
+  function isAssetReferenced(assetId: string): boolean {
+    return Object.values(state.value.elements).some(
+      (element) => element.type === 'image' && element.assetId === assetId
+    )
+  }
+
+  function isImageSrcReferenced(src: string): boolean {
+    return Object.values(state.value.elements).some(
+      (element) => element.type === 'image' && element.src === src
+    )
+  }
+
+  function revokeAllObjectUrls() {
+    const revoked = new Set<string>()
+    for (const element of Object.values(state.value.elements)) {
+      if (element.type === 'image' && !revoked.has(element.src)) {
+        revoked.add(element.src)
+        revokeIfObjectUrl(element)
+      }
+    }
+  }
+
   async function addImageElement(file: File, pageId: PageId = state.value.selectedPageId): Promise<boolean> {
     if (!import.meta.client) {
       return false
@@ -194,16 +228,25 @@ export function useZineStore() {
     }
 
     try {
-      const { src, image } = await prepareImageFile(file)
+      const { blob, src, image } = await prepareImageFile(file)
+      let assetRecord: StoredAssetRecord | null = null
+      try {
+        assetRecord = { bytes: await blob.arrayBuffer(), type: blob.type }
+      } catch {
+        // Keep in-memory editing functional even if raw bytes cannot be read for storage.
+      }
+
       const margin = PAGE_W * 0.1
       const maxW = PAGE_W - margin * 2
       const maxH = PAGE_H - margin * 2
       const scale = Math.min(maxW / image.naturalWidth, maxH / image.naturalHeight, 1)
       const width = image.naturalWidth * scale
       const height = image.naturalHeight * scale
+      const id = createId()
 
       const element: ImageElement = {
-        id: createId(),
+        id,
+        assetId: id,
         type: 'image',
         pageId,
         src,
@@ -216,6 +259,10 @@ export function useZineStore() {
         height,
         rotation: 0,
         opacity: 1
+      }
+
+      if (assetRecord) {
+        persistenceHooks?.onAssetStaged?.(element.assetId, assetRecord)
       }
 
       insertElement(element)
@@ -346,15 +393,23 @@ export function useZineStore() {
     const current = state.value.elements[id]
     if (!current) return
 
-    if (current.type === 'image') {
-      forgetCachedHtmlImage(current.src)
-    }
-    revokeIfObjectUrl(current)
     delete state.value.elements[id]
     state.value.pageElementIds[current.pageId] = state.value.pageElementIds[current.pageId].filter((item) => item !== id)
 
     if (state.value.selectedElementId === id) {
       state.value.selectedElementId = null
+    }
+
+    if (current.type === 'image') {
+      // Only evict and revoke once the last element referencing this URL is gone.
+      if (!isImageSrcReferenced(current.src)) {
+        forgetCachedHtmlImage(current.src)
+        revokeIfObjectUrl(current)
+      }
+
+      if (!isAssetReferenced(current.assetId)) {
+        persistenceHooks?.onAssetUnreferenced?.(current.assetId)
+      }
     }
   }
 
@@ -386,10 +441,28 @@ export function useZineStore() {
     ids.splice(index - 1, 0, id)
   }
 
+  function hydrateZineState(nextState: ZineState) {
+    revokeAllObjectUrls()
+    clearCachedHtmlImages()
+    state.value = nextState
+  }
+
   function resetZine() {
-    Object.values(state.value.elements).forEach(revokeIfObjectUrl)
+    revokeAllObjectUrls()
     clearCachedHtmlImages()
     state.value = createInitialZineState()
+
+    if (import.meta.client) {
+      try {
+        if (persistenceHooks?.onReset) {
+          void Promise.resolve(persistenceHooks.onReset()).catch(() => {})
+        } else {
+          void clearAllDraftData()
+        }
+      } catch {
+        // Ignore storage cleanup failures.
+      }
+    }
   }
 
   return {
@@ -409,6 +482,7 @@ export function useZineStore() {
     deleteElements,
     moveElementForward,
     moveElementBackward,
+    hydrateZineState,
     resetZine
   }
 }
