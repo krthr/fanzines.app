@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Shared by the editor top bar and the prerendered fallback in pages/editor.vue,
 // so the static HTML and the hydrated editor show the same H1 and home link.
-// Its styles live in main.css for the same reason.
+// Its styles live in editor.css for the same reason.
 const { t } = useI18n()
 </script>
 

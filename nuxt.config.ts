@@ -25,6 +25,12 @@ export default defineNuxtConfig({
     }
   },
   css: ['~/assets/css/main.css'],
+  features: {
+    // Inline global and landing/error CSS so `/` has zero render-blocking stylesheets,
+    // while keeping the editor's CSS bundle external so editor.html stays small.
+    inlineStyles: (id) =>
+      !!id && !/[/\\](?:assets[/\\]css[/\\]editor\.css|pages[/\\]editor\.vue|components[/\\]zine[/\\])/.test(id)
+  },
   site: {
     url: 'https://fanzines.app',
     name: 'Fanzines',
