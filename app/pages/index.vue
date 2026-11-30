@@ -25,20 +25,6 @@ useSeoMeta({
   twitterImage: socialImage
 })
 
-useHead({
-  link: [
-    {
-      rel: 'preload',
-      as: 'image',
-      href: '/_ipx/s_300x235/images/folded-zine.webp',
-      imagesrcset:
-        '/_ipx/s_300x235/images/folded-zine.webp 300w, /_ipx/s_460x360/images/folded-zine.webp 460w',
-      imagesizes: '(max-width: 500px) 300px, 460px',
-      fetchpriority: 'high'
-    }
-  ]
-})
-
 // Mirrors IMPOSITION_SLOTS in utils/zineLayout.ts: top row prints upside down.
 const sheetPanels = computed(() => [
   { label: '6', flipped: true },
@@ -181,6 +167,7 @@ onBeforeUnmount(() => {
               height="360"
               sizes="300px sm:460px"
               densities="x1"
+              :preload="{ fetchPriority: 'high' }"
               loading="eager"
               fetchpriority="high"
               decoding="async"
@@ -266,8 +253,8 @@ onBeforeUnmount(() => {
             :alt="t('home.feature.shotAlt')"
             width="1200"
             height="750"
-            sizes="340px sm:480px md:720px lg:980px xl:1200px"
-            densities="x1 x2"
+            sizes="340px sm:520px md:720px lg:980px xl:1200px"
+            densities="x1"
             loading="lazy"
             decoding="async"
           />
@@ -331,7 +318,7 @@ onBeforeUnmount(() => {
             width="250"
             height="320"
             sizes="250px"
-            densities="x1 x2"
+            densities="x1"
             loading="lazy"
             decoding="async"
           />
@@ -891,6 +878,7 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   height: auto;
+  aspect-ratio: 1200 / 750;
 }
 
 .feature-list {
