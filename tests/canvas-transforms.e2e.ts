@@ -35,7 +35,7 @@ function measuresToUnitsBox(measures: Awaited<ReturnType<typeof readMeasures>>):
   }
 }
 
-test.describe('canvas drag, resize, and rotate', { requires: ['browser'] }, () => {
+test.describe('canvas drag, resize, and rotate', () => {
   test('drags an element on canvas and updates exact-measure inspector x/y (mm)', async ({ openEditor }) => {
     const editor = await openEditor()
     await addShape(editor, 'Rectangle')

@@ -33,7 +33,7 @@ function expectMmCloseTo(actual: number, expected: number, tolerance = 0.15) {
   expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance)
 }
 
-test.describe('z-order, fit/fill, and page alignment', { requires: ['browser'] }, () => {
+test.describe('z-order, fit/fill, and page alignment', () => {
   test('flips painted center pixel colors with Send Backward and Bring Forward', async ({ openEditor, screen }) => {
     const editor = await openEditor()
     // Stack two identical centered rectangles: Orange underneath, Blue on top.
